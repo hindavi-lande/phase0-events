@@ -31,6 +31,22 @@ public class GlobalExceptionHandler {
                 .body(ApiError.of(HttpStatus.CONFLICT.value(), "Conflict", ex.getMessage()));
     }
 
+    @ExceptionHandler(EventStatusTransitionException.class)
+    public ResponseEntity<ApiError> handleEventStatusTransition(EventStatusTransitionException ex) {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(ApiError.of(HttpStatus.CONFLICT.value(), "Conflict", ex.getMessage()));
+    }
+
+    @ExceptionHandler(EventFieldValidationException.class)
+    public ResponseEntity<ApiError> handleEventFieldValidation(EventFieldValidationException ex) {
+        return ResponseEntity.badRequest()
+                .body(ApiError.validation(
+                        HttpStatus.BAD_REQUEST.value(),
+                        "Bad Request",
+                        "Validation failed",
+                        ex.getFieldErrors()));
+    }
+
     @ExceptionHandler(DataIntegrityViolationException.class)
     public ResponseEntity<ApiError> handleDataIntegrityViolation(DataIntegrityViolationException ex) {
         return ResponseEntity.status(HttpStatus.CONFLICT)
