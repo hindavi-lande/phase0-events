@@ -57,4 +57,20 @@ public class GlobalExceptionHandler {
         return ResponseEntity.badRequest()
                 .body(ApiError.of(HttpStatus.BAD_REQUEST.value(), "Bad Request", "Malformed request body"));
     }
+
+    @ExceptionHandler(EventStateConflictException.class)
+    public ResponseEntity<ApiError> handleEventStateConflict(EventStateConflictException ex) {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(ApiError.of(HttpStatus.CONFLICT.value(), "Conflict", ex.getMessage()));
+    }
+
+    @ExceptionHandler(RequestFieldValidationException.class)
+    public ResponseEntity<ApiError> handleRequestFieldValidation(RequestFieldValidationException ex) {
+        return ResponseEntity.badRequest()
+                .body(ApiError.validation(
+                        HttpStatus.BAD_REQUEST.value(),
+                        "Bad Request",
+                        "Validation failed",
+                        ex.getFieldErrors()));
+    }
 }

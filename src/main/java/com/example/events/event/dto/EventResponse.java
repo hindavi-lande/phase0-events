@@ -15,7 +15,12 @@ public record EventResponse(
         int capacity,
         BigDecimal ticketPrice,
         EventStatus status,
-        Instant createdAt) {
+        Instant createdAt,
+        Instant publishedAt,
+        Instant soldOutAt,
+        Instant completedAt,
+        Instant cancelledAt,
+        String cancellationReason) {
 
     public static EventResponse from(Event event) {
         return new EventResponse(
@@ -27,6 +32,11 @@ public record EventResponse(
                 event.getCapacity(),
                 event.getTicketPrice(),
                 event.getStatus(),
-                event.getCreatedAt());
+                event.getCreatedAt(),
+                event.getPublishedAt(),
+                event.getSoldOutAt(),
+                event.getCompletedAt(),
+                event.getCancelledAt(),
+                event.getCancellationReason());
     }
 }

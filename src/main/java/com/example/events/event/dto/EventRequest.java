@@ -39,6 +39,5 @@ public record EventRequest(
         @Digits(integer = 17, fraction = 2, message = "ticketPrice must have at most 2 decimals")
         BigDecimal ticketPrice,
 
-        @NotNull(message = "status is required")
         EventStatus status) {
 }
