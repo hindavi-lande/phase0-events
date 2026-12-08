@@ -4,6 +4,7 @@ import com.example.events.event.dto.EventRequest;
 import com.example.events.event.dto.EventResponse;
 import jakarta.validation.Valid;
 import java.net.URI;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.http.ResponseEntity;
@@ -34,8 +35,12 @@ public class EventController {
     }
 
     @GetMapping
-    public List<EventResponse> list(@RequestParam(required = false) UUID organizerId) {
-        return eventService.list(organizerId);
+    public List<EventResponse> list(
+            @RequestParam(required = false) UUID organizerId,
+            @RequestParam(required = false) EventStatus status,
+            @RequestParam(required = false) Instant from,
+            @RequestParam(required = false) Instant to) {
+        return eventService.list(organizerId, status, from, to);
     }
 
     @GetMapping("/{id}")

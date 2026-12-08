@@ -4,9 +4,16 @@ import com.example.events.common.DuplicateResourceException;
 import com.example.events.common.OrganizerHasEventsException;
 import com.example.events.common.ResourceNotFoundException;
 import com.example.events.event.EventRepository;
+import com.example.events.event.EventStatus;
 import com.example.events.organizer.dto.OrganizerRequest;
 import com.example.events.organizer.dto.OrganizerResponse;
+import com.example.events.organizer.dto.OrganizerSummaryResponse;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -77,6 +84,78 @@ public class OrganizerService {
         }
 
         organizerRepository.delete(organizer);
+    }
+
+    @Transactional(readOnly = true)
+    public OrganizerSummaryResponse summary(UUID id) {
+        Organizer organizer = findOrThrow(id);
+        Instant now = Instant.now();
+
+        Map<EventStatus, Long> statusCounts = new LinkedHashMap<>();
+        for (EventStatus status : EventStatus.values()) {
+            statusCounts.put(status, 0L);
+        }
+
+        long totalEvents = 0L;
+        long totalCapacity = 0L;
+        BigDecimal priceSum = BigDecimal.ZERO;
+
+        for (Object[] row : eventRepository.summarizeByStatus(id)) {
+            EventStatus status = EventStatus.valueOf(row[0].toString());
+            long count = ((Number) row[1]).longValue();
+            long capacity = row[2] == null ? 0L : ((Number) row[2]).longValue();
+            BigDecimal price = row[3] == null
+                    ? BigDecimal.ZERO
+                    : new BigDecimal(row[3].toString());
+
+            statusCounts.put(status, count);
+            totalEvents += count;
+            totalCapacity += capacity;
+            priceSum = priceSum.add(price);
+        }
+
+        BigDecimal averageTicketPrice = totalEvents == 0L
+                ? new BigDecimal("0.00")
+                : priceSum.divide(BigDecimal.valueOf(totalEvents), 2, RoundingMode.HALF_UP);
+
+        long upcomingEvents = 0L;
+        Instant nextEventAt = null;
+        List<Object[]> upcomingRows = eventRepository.summarizeUpcoming(
+                id, List.of(EventStatus.PUBLISHED, EventStatus.SOLD_OUT), now);
+        if (!upcomingRows.isEmpty()) {
+            Object[] upcoming = upcomingRows.get(0);
+            upcomingEvents = ((Number) upcoming[0]).longValue();
+            nextEventAt = toInstant(upcoming[1]);
+        }
+
+        return new OrganizerSummaryResponse(
+                organizer.getId(),
+                organizer.getOrganizationName(),
+                totalEvents,
+                statusCounts,
+                totalCapacity,
+                upcomingEvents,
+                averageTicketPrice,
+                nextEventAt);
+    }
+
+    private static Instant toInstant(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof Instant instant) {
+            return instant;
+        }
+        if (value instanceof java.sql.Timestamp timestamp) {
+            return timestamp.toInstant();
+        }
+        if (value instanceof java.time.OffsetDateTime offsetDateTime) {
+            return offsetDateTime.toInstant();
+        }
+        if (value instanceof java.time.LocalDateTime localDateTime) {
+            return localDateTime.toInstant(java.time.ZoneOffset.UTC);
+        }
+        throw new IllegalArgumentException("Unsupported instant value: " + value.getClass());
     }
 
     /**
