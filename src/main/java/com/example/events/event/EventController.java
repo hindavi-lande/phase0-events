@@ -1,5 +1,6 @@
 package com.example.events.event;
 
+import com.example.events.event.dto.CancelEventRequest;
 import com.example.events.event.dto.EventRequest;
 import com.example.events.event.dto.EventResponse;
 import jakarta.validation.Valid;
@@ -46,6 +47,28 @@ public class EventController {
     @PutMapping("/{id}")
     public EventResponse update(@PathVariable UUID id, @Valid @RequestBody EventRequest request) {
         return eventService.update(id, request);
+    }
+
+    @PostMapping("/{id}/publish")
+    public EventResponse publish(@PathVariable UUID id) {
+        return eventService.publish(id);
+    }
+
+    @PostMapping("/{id}/cancel")
+    public EventResponse cancel(
+            @PathVariable UUID id,
+            @RequestBody(required = false) CancelEventRequest request) {
+        return eventService.cancel(id, request);
+    }
+
+    @PostMapping("/{id}/sell-out")
+    public EventResponse sellOut(@PathVariable UUID id) {
+        return eventService.sellOut(id);
+    }
+
+    @PostMapping("/{id}/complete")
+    public EventResponse complete(@PathVariable UUID id) {
+        return eventService.complete(id);
     }
 
     @DeleteMapping("/{id}")
