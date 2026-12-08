@@ -83,11 +83,11 @@ class EventControllerIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(eventJson(
                                 organizerId, "Spring Tech Conference 2027", "ExCeL, London",
-                                "2999-06-10T09:00:00Z", 800, "129.50", "PUBLISHED")))
+                                "2999-06-10T09:00:00Z", 800, "129.50", "DRAFT")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.title").value("Spring Tech Conference 2027"))
                 .andExpect(jsonPath("$.capacity").value(800))
-                .andExpect(jsonPath("$.status").value("PUBLISHED"));
+                .andExpect(jsonPath("$.status").value("DRAFT"));
 
         mockMvc.perform(delete("/api/events/{id}", id))
                 .andExpect(status().isNoContent());
@@ -223,10 +223,45 @@ class EventControllerIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(eventJson(
                                 graceId, "Spring Tech Conference", "ExCeL, London",
-                                "2999-06-10T09:00:00Z", 800, "129.50", "PUBLISHED")))
+                                "2999-06-10T09:00:00Z", 800, "129.50", "DRAFT")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.organizerId").value(graceId.toString()))
+                .andExpect(jsonPath("$.venue").value("ExCeL, London"))
+                .andExpect(jsonPath("$.capacity").value(800))
+                .andExpect(jsonPath("$.status").value("DRAFT"));
+    }
+
+    @Test
+    void updateWithDifferentStatusReturns409() throws Exception {
+        UUID organizerId = persistOrganizer("ada@example.com");
+        String id = createEvent(organizerId, "Spring Tech Conference", 500);
+
+        mockMvc.perform(put("/api/events/{id}", id)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(eventJson(
+                                organizerId, "Spring Tech Conference", "Grand Hall, London",
+                                "2999-05-20T09:00:00Z", 500, "99.00", "PUBLISHED")))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.status").value(409))
+                .andExpect(jsonPath("$.error").value("Conflict"))
+                .andExpect(jsonPath("$.message")
+                        .value("Event status can only change through lifecycle endpoints"));
+    }
+
+    @Test
+    void deletePublishedEventReturns409() throws Exception {
+        UUID organizerId = persistOrganizer("ada@example.com");
+        String id = createEvent(organizerId, "Spring Tech Conference", 500);
+
+        mockMvc.perform(post("/api/events/{id}/publish", id))
+                .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("PUBLISHED"));
+
+        mockMvc.perform(delete("/api/events/{id}", id))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.status").value(409))
+                .andExpect(jsonPath("$.message")
+                        .value("Event cannot be deleted in status PUBLISHED"));
     }
 
     private UUID persistOrganizer(String email) {
