@@ -1,12 +1,16 @@
 package com.example.events.event;
 
+import com.example.events.common.InvalidQueryParameterException;
 import com.example.events.common.ResourceNotFoundException;
 import com.example.events.event.dto.EventRequest;
 import com.example.events.event.dto.EventResponse;
 import com.example.events.organizer.Organizer;
 import com.example.events.organizer.OrganizerService;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -43,12 +47,20 @@ public class EventService {
     }
 
     @Transactional(readOnly = true)
-    public List<EventResponse> list(UUID organizerId) {
-        List<Event> events = organizerId == null
-                ? eventRepository.findAll()
-                : eventRepository.findAllByOrganizer_Id(organizerId);
+    public List<EventResponse> list(
+            UUID organizerId, EventStatus status, Instant from, Instant to) {
+        if (from != null && to != null && from.isAfter(to)) {
+            throw new InvalidQueryParameterException("from must not be after to");
+        }
 
-        return events.stream().map(EventResponse::from).toList();
+        Specification<Event> specification =
+                EventSpecifications.combine(organizerId, status, from, to);
+        Sort sort = Sort.by(Sort.Direction.ASC, "startsAt")
+                .and(Sort.by(Sort.Direction.ASC, "id"));
+
+        return eventRepository.findAll(specification, sort).stream()
+                .map(EventResponse::from)
+                .toList();
     }
 
     public EventResponse update(UUID id, EventRequest request) {

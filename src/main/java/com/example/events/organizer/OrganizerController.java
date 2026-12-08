@@ -2,6 +2,7 @@ package com.example.events.organizer;
 
 import com.example.events.organizer.dto.OrganizerRequest;
 import com.example.events.organizer.dto.OrganizerResponse;
+import com.example.events.organizer.dto.OrganizerSummaryResponse;
 import jakarta.validation.Valid;
 import java.net.URI;
 import java.util.List;
@@ -40,6 +41,11 @@ public class OrganizerController {
     @GetMapping("/{id}")
     public OrganizerResponse get(@PathVariable UUID id) {
         return organizerService.getById(id);
+    }
+
+    @GetMapping("/{id}/summary")
+    public OrganizerSummaryResponse summary(@PathVariable UUID id) {
+        return organizerService.summary(id);
     }
 
     @PutMapping("/{id}")

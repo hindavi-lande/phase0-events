@@ -2,6 +2,8 @@ package com.example.events.event;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasSize;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -15,12 +17,16 @@ import com.example.events.organizer.OrganizerRepository;
 import com.example.events.organizer.OrganizerStatus;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
@@ -30,6 +36,10 @@ import org.springframework.test.web.servlet.MvcResult;
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 class EventControllerIntegrationTest {
+
+    private static final Instant EARLY = Instant.parse("2027-01-01T00:00:00Z");
+    private static final Instant MIDDLE = Instant.parse("2027-06-01T00:00:00Z");
+    private static final Instant LATE = Instant.parse("2027-12-01T00:00:00Z");
 
     @Autowired
     private MockMvc mockMvc;
@@ -229,6 +239,205 @@ class EventControllerIntegrationTest {
                 .andExpect(jsonPath("$.status").value("PUBLISHED"));
     }
 
+    @Test
+    void filtersByOrganizerIdAlone() throws Exception {
+        UUID adaId = persistOrganizer("ada@example.com");
+        UUID graceId = persistOrganizer("grace@example.com");
+
+        seedEvent(adaId, "Ada Conference", EARLY, 100, "10.00", EventStatus.PUBLISHED);
+        seedEvent(graceId, "Grace Conference", MIDDLE, 100, "10.00", EventStatus.PUBLISHED);
+
+        mockMvc.perform(get("/api/events").param("organizerId", adaId.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].title").value("Ada Conference"));
+    }
+
+    @Test
+    void filtersByStatusAlone() throws Exception {
+        UUID organizerId = persistOrganizer("ada@example.com");
+
+        seedEvent(organizerId, "Draft Conference", EARLY, 100, "10.00", EventStatus.DRAFT);
+        seedEvent(organizerId, "Published Conference", MIDDLE, 100, "10.00", EventStatus.PUBLISHED);
+
+        mockMvc.perform(get("/api/events").param("status", "PUBLISHED"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].title").value("Published Conference"));
+    }
+
+    @Test
+    void filtersByFromAlone() throws Exception {
+        UUID organizerId = persistOrganizer("ada@example.com");
+
+        seedEvent(organizerId, "Early Conference", EARLY, 100, "10.00", EventStatus.PUBLISHED);
+        seedEvent(organizerId, "Middle Conference", MIDDLE, 100, "10.00", EventStatus.PUBLISHED);
+        seedEvent(organizerId, "Late Conference", LATE, 100, "10.00", EventStatus.PUBLISHED);
+
+        mockMvc.perform(get("/api/events").param("from", MIDDLE.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(2)))
+                .andExpect(jsonPath("$[0].title").value("Middle Conference"))
+                .andExpect(jsonPath("$[1].title").value("Late Conference"));
+    }
+
+    @Test
+    void filtersByToAlone() throws Exception {
+        UUID organizerId = persistOrganizer("ada@example.com");
+
+        seedEvent(organizerId, "Early Conference", EARLY, 100, "10.00", EventStatus.PUBLISHED);
+        seedEvent(organizerId, "Middle Conference", MIDDLE, 100, "10.00", EventStatus.PUBLISHED);
+        seedEvent(organizerId, "Late Conference", LATE, 100, "10.00", EventStatus.PUBLISHED);
+
+        mockMvc.perform(get("/api/events").param("to", MIDDLE.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(2)))
+                .andExpect(jsonPath("$[0].title").value("Early Conference"))
+                .andExpect(jsonPath("$[1].title").value("Middle Conference"));
+    }
+
+    @Test
+    void combinesAllFilters() throws Exception {
+        UUID adaId = persistOrganizer("ada@example.com");
+        UUID graceId = persistOrganizer("grace@example.com");
+
+        seedEvent(adaId, "Ada January Published",
+                Instant.parse("2027-01-15T00:00:00Z"), 100, "10.00", EventStatus.PUBLISHED);
+        seedEvent(adaId, "Ada July Published",
+                Instant.parse("2027-07-15T00:00:00Z"), 100, "10.00", EventStatus.PUBLISHED);
+        seedEvent(adaId, "Ada July Draft",
+                Instant.parse("2027-07-16T00:00:00Z"), 100, "10.00", EventStatus.DRAFT);
+        seedEvent(graceId, "Grace July Published",
+                Instant.parse("2027-07-17T00:00:00Z"), 100, "10.00", EventStatus.PUBLISHED);
+
+        mockMvc.perform(get("/api/events")
+                        .param("organizerId", adaId.toString())
+                        .param("status", "PUBLISHED")
+                        .param("from", "2027-06-01T00:00:00Z")
+                        .param("to", "2027-08-01T00:00:00Z"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].title").value("Ada July Published"));
+    }
+
+    @Test
+    void emptyFilterResultReturns200WithEmptyArray() throws Exception {
+        UUID organizerId = persistOrganizer("ada@example.com");
+        seedEvent(organizerId, "Published Conference", MIDDLE, 100, "10.00", EventStatus.PUBLISHED);
+
+        mockMvc.perform(get("/api/events").param("status", "COMPLETED"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(0)));
+    }
+
+    @Test
+    void fromAndToBoundsAreInclusive() throws Exception {
+        UUID organizerId = persistOrganizer("ada@example.com");
+
+        seedEvent(organizerId, "Before Window", EARLY, 100, "10.00", EventStatus.PUBLISHED);
+        seedEvent(organizerId, "On From Boundary", MIDDLE, 100, "10.00", EventStatus.PUBLISHED);
+        seedEvent(organizerId, "On To Boundary", LATE, 100, "10.00", EventStatus.PUBLISHED);
+        seedEvent(organizerId, "After Window",
+                Instant.parse("2028-01-01T00:00:00Z"), 100, "10.00", EventStatus.PUBLISHED);
+
+        mockMvc.perform(get("/api/events")
+                        .param("from", MIDDLE.toString())
+                        .param("to", LATE.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(2)))
+                .andExpect(jsonPath("$[0].title").value("On From Boundary"))
+                .andExpect(jsonPath("$[1].title").value("On To Boundary"));
+    }
+
+    @Test
+    void ordersByStartsAtThenIdWithStableRepeatedCalls() throws Exception {
+        UUID organizerId = persistOrganizer("ada@example.com");
+
+        seedEvent(organizerId, "Late Conference", LATE, 100, "10.00", EventStatus.PUBLISHED);
+        seedEvent(organizerId, "Tied Conference A", MIDDLE, 100, "10.00", EventStatus.PUBLISHED);
+        seedEvent(organizerId, "Tied Conference B", MIDDLE, 100, "10.00", EventStatus.PUBLISHED);
+        seedEvent(organizerId, "Early Conference", EARLY, 100, "10.00", EventStatus.PUBLISHED);
+
+        MvcResult first = mockMvc.perform(get("/api/events"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(4)))
+                .andExpect(jsonPath("$[0].title").value("Early Conference"))
+                .andExpect(jsonPath("$[3].title").value("Late Conference"))
+                .andReturn();
+
+        MvcResult second = mockMvc.perform(get("/api/events"))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        JsonNode body = objectMapper.readTree(first.getResponse().getContentAsString());
+        assertTrue(body.get(1).get("startsAt").asText().equals(body.get(2).get("startsAt").asText()),
+                "the two tied events should be adjacent");
+
+        List<UUID> tiedIdsInIdOrder = eventRepository
+                .findAll(Sort.by(Sort.Direction.ASC, "startsAt")
+                        .and(Sort.by(Sort.Direction.ASC, "id")))
+                .stream()
+                .filter(event -> MIDDLE.equals(event.getStartsAt()))
+                .map(Event::getId)
+                .toList();
+        assertEquals(2, tiedIdsInIdOrder.size());
+        assertEquals(tiedIdsInIdOrder.get(0).toString(), body.get(1).get("id").asText(),
+                "events sharing a startsAt should come back in the same ascending id order");
+        assertEquals(tiedIdsInIdOrder.get(1).toString(), body.get(2).get("id").asText(),
+                "events sharing a startsAt should come back in the same ascending id order");
+        assertEquals(
+                first.getResponse().getContentAsString(),
+                second.getResponse().getContentAsString(),
+                "repeated calls should return the same order");
+    }
+
+    @Test
+    void fromAfterToReturns400() throws Exception {
+        mockMvc.perform(get("/api/events")
+                        .param("from", LATE.toString())
+                        .param("to", EARLY.toString()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.error").value("Bad Request"))
+                .andExpect(jsonPath("$.message").value("from must not be after to"))
+                .andExpect(jsonPath("$.fieldErrors").isEmpty());
+    }
+
+    @Test
+    void invalidStatusQueryParameterReturns400() throws Exception {
+        mockMvc.perform(get("/api/events").param("status", "UNKNOWN"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.error").value("Bad Request"))
+                .andExpect(jsonPath("$.message").value("Invalid value for query parameter: status"))
+                .andExpect(jsonPath("$.fieldErrors").isEmpty());
+    }
+
+    @Test
+    void malformedFromQueryParameterReturns400() throws Exception {
+        mockMvc.perform(get("/api/events").param("from", "not-an-instant"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Invalid value for query parameter: from"))
+                .andExpect(jsonPath("$.fieldErrors").isEmpty());
+    }
+
+    @Test
+    void malformedToQueryParameterReturns400() throws Exception {
+        mockMvc.perform(get("/api/events").param("to", "not-an-instant"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Invalid value for query parameter: to"))
+                .andExpect(jsonPath("$.fieldErrors").isEmpty());
+    }
+
+    @Test
+    void malformedOrganizerIdQueryParameterReturns400() throws Exception {
+        mockMvc.perform(get("/api/events").param("organizerId", "not-a-uuid"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message")
+                        .value("Invalid value for query parameter: organizerId"))
+                .andExpect(jsonPath("$.fieldErrors").isEmpty());
+    }
+
     private UUID persistOrganizer(String email) {
         Organizer organizer = new Organizer(
                 "Ada",
@@ -249,6 +458,25 @@ class EventControllerIntegrationTest {
                 .andExpect(status().isCreated())
                 .andReturn();
         return readId(result);
+    }
+
+    private Event seedEvent(
+            UUID organizerId,
+            String title,
+            Instant startsAt,
+            int capacity,
+            String ticketPrice,
+            EventStatus status) {
+        Organizer organizer = organizerRepository.findById(organizerId).orElseThrow();
+        Event event = new Event(
+                organizer,
+                title,
+                "Grand Hall, London",
+                startsAt,
+                capacity,
+                new BigDecimal(ticketPrice),
+                status);
+        return eventRepository.save(event);
     }
 
     private String readId(MvcResult result) throws Exception {

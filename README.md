@@ -43,7 +43,7 @@ as a flat `organizerId` so responses never leak the entity graph.
 
 ## API
 
-Both resources expose the same five operations.
+Both resources expose the same five operations, and organizers add a portfolio summary.
 
 | Method | Path | Success |
 |---|---|---|
@@ -52,8 +52,42 @@ Both resources expose the same five operations.
 | `GET` | `/api/{organizers,events}` | `200` (unpaged list) |
 | `PUT` | `/api/{organizers,events}/{id}` | `200` (full replace) |
 | `DELETE` | `/api/{organizers,events}/{id}` | `204` |
+| `GET` | `/api/organizers/{id}/summary` | `200` (portfolio aggregate) |
 
-`GET /api/events?organizerId={id}` filters by organizer.
+`GET /api/events` accepts four optional query parameters. All are optional and may be
+combined; omitting every parameter returns every event.
+
+| Parameter | Meaning |
+|---|---|
+| `organizerId` | UUID of the organizer |
+| `status` | one of `DRAFT`, `PUBLISHED`, `SOLD_OUT`, `CANCELLED`, `COMPLETED` |
+| `from` | ISO-8601 instant; keeps events with `startsAt >= from` (inclusive) |
+| `to` | ISO-8601 instant; keeps events with `startsAt <= to` (inclusive) |
+
+Results are always ordered by `startsAt` ascending, then by `id` ascending, so repeated
+calls return a stable order. A filter combination with no matches returns `200` with `[]`.
+An invalid value, or `from` later than `to`, returns `400` on the shared error shape.
+
+`GET /api/organizers/{id}/summary` returns a one-call portfolio view for an organizer:
+
+```json
+{
+  "organizerId": "7f3c...",
+  "organizationName": "Analytical Engines Ltd",
+  "totalEvents": 4,
+  "statusCounts": { "DRAFT": 1, "PUBLISHED": 2, "SOLD_OUT": 1, "CANCELLED": 0, "COMPLETED": 0 },
+  "totalCapacity": 1300,
+  "upcomingEvents": 3,
+  "averageTicketPrice": 86.25,
+  "nextEventAt": "2027-04-10T18:00:00Z"
+}
+```
+
+`statusCounts` always contains every status key in enum order. `totalCapacity` is the sum of
+`capacity` over the organizer's events. `upcomingEvents` counts only `PUBLISHED` and
+`SOLD_OUT` events with `startsAt` strictly after now, and `nextEventAt` is the earliest such
+`startsAt` (or `null`). `averageTicketPrice` is the mean `ticketPrice` rounded to 2 decimals
+`HALF_UP`, or `0.00` when the organizer has no events.
 
 ### Example
 
@@ -85,7 +119,7 @@ Every handled failure returns the same body, so clients parse one shape:
 
 | Status | Cause |
 |---|---|
-| `400` | bean-validation failure (`fieldErrors` populated), or malformed JSON / unknown enum value |
+| `400` | bean-validation failure (`fieldErrors` populated), malformed JSON / unknown enum value, invalid query parameter value (`organizerId`, `status`, `from`, `to`), or `from` later than `to` |
 | `404` | unknown id — including an `Event` pointing at a non-existent `Organizer` |
 | `409` | duplicate `email`, or deleting an `Organizer` that still has events |
 
@@ -94,7 +128,7 @@ Every handled failure returns the same body, so clients parse one shape:
 ```
 com.example.events
 ├── EventsApplication.java
-├── common/              ApiError, GlobalExceptionHandler, 3 exception types
+├── common/              ApiError, GlobalExceptionHandler, 4 exception types
 ├── organizer/           entity, enum, repository, service, controller, dto/
 └── event/               entity, enum, repository, service, controller, dto/
 ```
@@ -108,4 +142,5 @@ Integration tests run against real H2 with `MockMvc`:
 
 - `EventsApplicationTests` — context loads with both slices wired
 - `OrganizerControllerIntegrationTest` — full CRUD, duplicate email, validation, delete guard
-- `EventControllerIntegrationTest` — full CRUD, organizer FK, filtering, validation
+- `OrganizerSummaryIntegrationTest` — aggregate counts, capacity, upcoming window, HALF_UP average
+- `EventControllerIntegrationTest` — full CRUD, organizer FK, filtering, ordering, validation
