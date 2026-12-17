@@ -1,11 +1,17 @@
 package com.example.events.event;
 
+import com.example.events.common.ConflictException;
+import com.example.events.common.FieldValidationException;
 import com.example.events.common.ResourceNotFoundException;
 import com.example.events.event.dto.EventRequest;
 import com.example.events.event.dto.EventResponse;
 import com.example.events.organizer.Organizer;
 import com.example.events.organizer.OrganizerService;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -53,6 +59,14 @@ public class EventService {
 
     public EventResponse update(UUID id, EventRequest request) {
         Event event = findOrThrow(id);
+
+        if (event.getStatus() == EventStatus.CANCELLED || event.getStatus() == EventStatus.COMPLETED) {
+            throw new ConflictException("Event is immutable in status " + event.getStatus());
+        }
+        if (request.status() != event.getStatus()) {
+            throw new ConflictException("Event status can only change through lifecycle endpoints");
+        }
+
         Organizer organizer = organizerService.findOrThrow(request.organizerId());
 
         event.setOrganizer(organizer);
@@ -61,13 +75,121 @@ public class EventService {
         event.setStartsAt(request.startsAt());
         event.setCapacity(request.capacity());
         event.setTicketPrice(request.ticketPrice());
-        event.setStatus(request.status());
 
         return EventResponse.from(eventRepository.save(event));
     }
 
     public void delete(UUID id) {
-        eventRepository.delete(findOrThrow(id));
+        Event event = findOrThrow(id);
+
+        if (event.getStatus() != EventStatus.DRAFT && event.getStatus() != EventStatus.CANCELLED) {
+            throw new ConflictException("Event cannot be deleted in status " + event.getStatus());
+        }
+
+        eventRepository.delete(event);
+    }
+
+    public EventResponse publish(UUID id) {
+        Event event = findOrThrow(id);
+        requireTransition(event, EventStatus.PUBLISHED);
+
+        Map<String, String> fieldErrors = new LinkedHashMap<>();
+        if (event.getTitle() == null || event.getTitle().isBlank()) {
+            fieldErrors.put("title", "title is required");
+        }
+        if (event.getVenue() == null || event.getVenue().isBlank()) {
+            fieldErrors.put("venue", "venue is required");
+        }
+        if (event.getCapacity() <= 0) {
+            fieldErrors.put("capacity", "capacity must be at least 1");
+        }
+        if (event.getTicketPrice() == null) {
+            fieldErrors.put("ticketPrice", "ticketPrice is required");
+        } else if (event.getTicketPrice().signum() < 0) {
+            fieldErrors.put("ticketPrice", "ticketPrice must not be negative");
+        }
+        if (!fieldErrors.isEmpty()) {
+            throw new FieldValidationException("Validation failed", fieldErrors);
+        }
+
+        Instant now = Instant.now();
+        if (event.getStartsAt() == null
+                || event.getStartsAt().isBefore(now.plus(Duration.ofHours(24)))) {
+            throw new ConflictException(
+                    "Event must start at least 24 hours in the future to be published");
+        }
+
+        event.setStatus(EventStatus.PUBLISHED);
+        event.setPublishedAt(now);
+        return EventResponse.from(eventRepository.save(event));
+    }
+
+    public EventResponse cancel(UUID id, String reason) {
+        if (reason == null || reason.isBlank()) {
+            Map<String, String> fieldErrors = new LinkedHashMap<>();
+            fieldErrors.put("reason", "reason is required");
+            throw new FieldValidationException("Validation failed", fieldErrors);
+        }
+        if (reason.length() > 200) {
+            Map<String, String> fieldErrors = new LinkedHashMap<>();
+            fieldErrors.put("reason", "reason must be at most 200 characters");
+            throw new FieldValidationException("Validation failed", fieldErrors);
+        }
+
+        Event event = findOrThrow(id);
+        requireTransition(event, EventStatus.CANCELLED);
+
+        event.setStatus(EventStatus.CANCELLED);
+        event.setCancelledAt(Instant.now());
+        event.setCancellationReason(reason);
+        return EventResponse.from(eventRepository.save(event));
+    }
+
+    public EventResponse sellOut(UUID id) {
+        Event event = findOrThrow(id);
+        requireTransition(event, EventStatus.SOLD_OUT);
+
+        event.setStatus(EventStatus.SOLD_OUT);
+        event.setSoldOutAt(Instant.now());
+        return EventResponse.from(eventRepository.save(event));
+    }
+
+    public EventResponse complete(UUID id) {
+        Event event = findOrThrow(id);
+        requireTransition(event, EventStatus.COMPLETED);
+
+        Instant now = Instant.now();
+        if (event.getStartsAt() == null || !event.getStartsAt().isBefore(now)) {
+            throw new ConflictException("Event has not started yet");
+        }
+
+        event.setStatus(EventStatus.COMPLETED);
+        event.setCompletedAt(now);
+        return EventResponse.from(eventRepository.save(event));
+    }
+
+    private void requireTransition(Event event, EventStatus target) {
+        EventStatus current = event.getStatus();
+        if (!isLegalTransition(current, target)) {
+            throw new ConflictException(
+                    "Event status cannot change from " + current + " to " + target);
+        }
+    }
+
+    private boolean isLegalTransition(EventStatus current, EventStatus target) {
+        if (current == null) {
+            return false;
+        }
+        return switch (target) {
+            case PUBLISHED -> current == EventStatus.DRAFT;
+            case CANCELLED -> current == EventStatus.DRAFT
+                    || current == EventStatus.PUBLISHED
+                    || current == EventStatus.SOLD_OUT;
+            case SOLD_OUT -> current == EventStatus.PUBLISHED;
+            case COMPLETED -> current == EventStatus.PUBLISHED
+                    || current == EventStatus.SOLD_OUT;
+            default -> false;
+        };
     }
 
     private Event findOrThrow(UUID id) {
