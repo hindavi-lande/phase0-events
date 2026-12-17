@@ -3,10 +3,18 @@ package com.example.events.organizer;
 import com.example.events.common.DuplicateResourceException;
 import com.example.events.common.OrganizerHasEventsException;
 import com.example.events.common.ResourceNotFoundException;
+import com.example.events.event.Event;
 import com.example.events.event.EventRepository;
+import com.example.events.event.EventStatus;
 import com.example.events.organizer.dto.OrganizerRequest;
 import com.example.events.organizer.dto.OrganizerResponse;
+import com.example.events.organizer.dto.OrganizerSummaryResponse;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -66,6 +74,52 @@ public class OrganizerService {
         organizer.setStatus(request.status());
 
         return OrganizerResponse.from(organizerRepository.save(organizer));
+    }
+
+    @Transactional(readOnly = true)
+    public OrganizerSummaryResponse summary(UUID id) {
+        Organizer organizer = findOrThrow(id);
+        List<Event> events = eventRepository.findAllByOrganizer_Id(id);
+
+        Map<String, Long> statusCounts = new LinkedHashMap<>();
+        for (EventStatus status : EventStatus.values()) {
+            statusCounts.put(status.name(), 0L);
+        }
+
+        long totalCapacity = 0L;
+        long upcomingEvents = 0L;
+        BigDecimal totalTicketPrice = BigDecimal.ZERO;
+        Instant nextEventAt = null;
+        Instant now = Instant.now();
+
+        for (Event event : events) {
+            statusCounts.merge(event.getStatus().name(), 1L, Long::sum);
+            totalCapacity += event.getCapacity();
+            totalTicketPrice = totalTicketPrice.add(event.getTicketPrice());
+
+            boolean upcomingStatus = event.getStatus() == EventStatus.PUBLISHED
+                    || event.getStatus() == EventStatus.SOLD_OUT;
+            if (upcomingStatus && event.getStartsAt().isAfter(now)) {
+                upcomingEvents++;
+                if (nextEventAt == null || event.getStartsAt().isBefore(nextEventAt)) {
+                    nextEventAt = event.getStartsAt();
+                }
+            }
+        }
+
+        BigDecimal averageTicketPrice = events.isEmpty()
+                ? BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
+                : totalTicketPrice.divide(BigDecimal.valueOf(events.size()), 2, RoundingMode.HALF_UP);
+
+        return new OrganizerSummaryResponse(
+                organizer.getId(),
+                organizer.getOrganizationName(),
+                events.size(),
+                statusCounts,
+                totalCapacity,
+                upcomingEvents,
+                averageTicketPrice,
+                nextEventAt);
     }
 
     public void delete(UUID id) {

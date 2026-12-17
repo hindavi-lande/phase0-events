@@ -35,8 +35,12 @@ public class EventController {
     }
 
     @GetMapping
-    public List<EventResponse> list(@RequestParam(required = false) UUID organizerId) {
-        return eventService.list(organizerId);
+    public List<EventResponse> list(
+            @RequestParam(required = false) UUID organizerId,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) String from,
+            @RequestParam(required = false) String to) {
+        return eventService.list(organizerId, status, from, to);
     }
 
     @GetMapping("/{id}")

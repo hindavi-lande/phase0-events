@@ -2,6 +2,7 @@ package com.example.events.event;
 
 import com.example.events.common.ConflictException;
 import com.example.events.common.FieldValidationException;
+import com.example.events.common.InvalidQueryParameterException;
 import com.example.events.common.ResourceNotFoundException;
 import com.example.events.event.dto.EventRequest;
 import com.example.events.event.dto.EventResponse;
@@ -9,6 +10,8 @@ import com.example.events.organizer.Organizer;
 import com.example.events.organizer.OrganizerService;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.format.DateTimeParseException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -49,12 +52,44 @@ public class EventService {
     }
 
     @Transactional(readOnly = true)
-    public List<EventResponse> list(UUID organizerId) {
-        List<Event> events = organizerId == null
-                ? eventRepository.findAll()
-                : eventRepository.findAllByOrganizer_Id(organizerId);
+    public List<EventResponse> list(UUID organizerId, String status, String from, String to) {
+        EventStatus parsedStatus = parseStatus(status);
+        Instant fromInstant = parseInstant(from, "from");
+        Instant toInstant = parseInstant(to, "to");
 
+        if (fromInstant != null && toInstant != null && fromInstant.isAfter(toInstant)) {
+            throw new InvalidQueryParameterException("from must not be after to");
+        }
+
+        List<Event> events = eventRepository.search(organizerId, parsedStatus, fromInstant, toInstant);
         return events.stream().map(EventResponse::from).toList();
+    }
+
+    private EventStatus parseStatus(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        try {
+            return EventStatus.valueOf(raw);
+        } catch (IllegalArgumentException ex) {
+            throw new InvalidQueryParameterException("Invalid value for query parameter: status");
+        }
+    }
+
+    private Instant parseInstant(String raw, String parameterName) {
+        if (raw == null) {
+            return null;
+        }
+        try {
+            return Instant.parse(raw);
+        } catch (DateTimeParseException ex) {
+            try {
+                return OffsetDateTime.parse(raw).toInstant();
+            } catch (DateTimeParseException fallbackEx) {
+                throw new InvalidQueryParameterException(
+                        "Invalid value for query parameter: " + parameterName);
+            }
+        }
     }
 
     public EventResponse update(UUID id, EventRequest request) {
